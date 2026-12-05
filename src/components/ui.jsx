@@ -301,7 +301,7 @@ function inline(text) {
   return out;
 }
 
-function CodeBlock({ lang, code }) {
+export function CodeBlock({ lang, code }) {
   return (
     <div className="codeblock">
       <div className="codeblock-head">
