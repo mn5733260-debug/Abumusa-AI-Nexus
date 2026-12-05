@@ -6,8 +6,8 @@ const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-
 
 // The hosting proxy closes the request at ~60s, so no single provider attempt may
 // run longer than that or a slow model turns into a 504 with no fallback tried.
-const PROVIDER_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 20000);
-const GEMINI_TOTAL_BUDGET_MS = Number(process.env.AI_TOTAL_BUDGET_MS || 45000);
+const PROVIDER_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 40000);
+const GEMINI_TOTAL_BUDGET_MS = Number(process.env.AI_TOTAL_BUDGET_MS || 52000);
 
 const PROVIDERS = [
   {
