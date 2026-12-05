@@ -4,6 +4,11 @@ import { HttpError, fetchJson, truncate } from '../util.js';
 // Google retires Gemini model ids, so keep current alternatives to try in order.
 const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
 
+// The hosting proxy closes the request at ~60s, so no single provider attempt may
+// run longer than that or a slow model turns into a 504 with no fallback tried.
+const PROVIDER_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 20000);
+const GEMINI_TOTAL_BUDGET_MS = Number(process.env.AI_TOTAL_BUDGET_MS || 45000);
+
 const PROVIDERS = [
   {
     id: 'groq',
@@ -198,7 +203,7 @@ async function callOpenAiCompatible(provider, { system, messages, temperature, m
       temperature,
       max_tokens: maxTokens
     }),
-    timeoutMs: 120000
+    timeoutMs: PROVIDER_TIMEOUT_MS
   });
   if (!res.ok) {
     const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
@@ -229,14 +234,19 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
   // fall back through current ids instead of failing the whole chat turn.
   const candidates = [...new Set([provider.model(), ...GEMINI_MODEL_FALLBACKS].filter(Boolean))];
   let lastError = '';
+  const startedAt = Date.now();
   for (const model of candidates) {
+    if (Date.now() - startedAt > GEMINI_TOTAL_BUDGET_MS) {
+      lastError = lastError || `${provider.label} timed out before any model responded.`;
+      break;
+    }
     const res = await fetchJson(
       `${provider.base}/models/${encodeURIComponent(model)}:generateContent?key=${key}`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: payload,
-        timeoutMs: 120000
+        timeoutMs: PROVIDER_TIMEOUT_MS
       }
     );
     if (res.ok) {
@@ -281,7 +291,7 @@ async function callAnthropic(provider, { system, messages, temperature, maxToken
         ]
       }))
     }),
-    timeoutMs: 120000
+    timeoutMs: PROVIDER_TIMEOUT_MS
   });
   if (!res.ok) {
     const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
