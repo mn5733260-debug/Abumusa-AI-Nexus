@@ -84,7 +84,7 @@ export default function VoicePage() {
           method: 'POST',
           body: { content: message, mode: 'general', voice: true }
         });
-        const reply = data.message?.content || data.reply || '';
+        const reply = data.content || data.message?.content || '';
         setTurns((prev) => [...prev, { role: 'assistant', text: reply, sources: data.sources || [] }]);
         if (reply) {
           await speak(reply);
