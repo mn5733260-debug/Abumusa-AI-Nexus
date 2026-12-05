@@ -76,19 +76,60 @@ const PROVIDERS = [
   }
 ];
 
+const envKey = (value) => String(value).toUpperCase().replace(/[^A-Z0-9_]/g, '');
+
+/**
+ * Read a credential. Falls back to a normalised key match so a value saved as
+ * "(GROQ_API_KEY)" or " groq_api_key " is still honoured instead of silently
+ * leaving the provider unconfigured.
+ */
+export function readEnv(name) {
+  const direct = process.env[name];
+  if (direct && String(direct).trim()) return String(direct).trim();
+  const target = envKey(name);
+  for (const [key, value] of Object.entries(process.env)) {
+    if (envKey(key) === target && value && String(value).trim()) return String(value).trim();
+  }
+  return '';
+}
+
+const PROVIDER_ALIASES = {
+  groq: 'groq',
+  openai: 'openai',
+  chatgpt: 'openai',
+  gemini: 'gemini',
+  google: 'gemini',
+  googleai: 'gemini',
+  openrouter: 'openrouter',
+  mistral: 'mistral',
+  deepseek: 'deepseek',
+  together: 'together',
+  togetherai: 'together',
+  anthropic: 'anthropic',
+  claude: 'anthropic'
+};
+
+/** Provider requested through the AI_PROVIDER environment variable, if any. */
+export function preferredProviderId() {
+  const raw = envKey(readEnv('AI_PROVIDER')).toLowerCase();
+  if (!raw) return null;
+  const direct = PROVIDERS.find((p) => envKey(p.id).toLowerCase() === raw);
+  return direct ? direct.id : PROVIDER_ALIASES[raw] || null;
+}
+
 export function providerCatalog() {
   return PROVIDERS.map((p) => ({
     id: p.id,
     label: p.label,
     env: p.env,
-    configured: Boolean(process.env[p.env]),
+    configured: Boolean(readEnv(p.env)),
     model: p.model(),
     vision: p.vision
   }));
 }
 
 export function configuredProviders() {
-  return PROVIDERS.filter((p) => process.env[p.env]);
+  return PROVIDERS.filter((p) => readEnv(p.env));
 }
 
 export async function providerOrder() {
@@ -96,6 +137,7 @@ export async function providerOrder() {
   const order = Array.isArray(doc?.order) ? doc.order : [];
   const disabled = new Set(Array.isArray(doc?.disabled) ? doc.disabled : []);
   const ranked = [...PROVIDERS].sort((a, b) => {
+    // eslint-disable-next-line no-unused-vars
     const ai = order.indexOf(a.id);
     const bi = order.indexOf(b.id);
     if (ai === -1 && bi === -1) return 0;
@@ -103,7 +145,20 @@ export async function providerOrder() {
     if (bi === -1) return -1;
     return ai - bi;
   });
-  return ranked.filter((p) => !disabled.has(p.id));
+  const list = ranked.filter((p) => !disabled.has(p.id));
+  // AI_PROVIDER wins over the stored order, so the operator's env choice is honoured.
+  const preferred = preferredProviderId();
+  if (preferred) {
+    const index = list.findIndex((p) => p.id === preferred);
+    if (index > 0) list.unshift(...list.splice(index, 1));
+  }
+  return list;
+}
+
+/** The provider that the next completion would try first. */
+export async function activeProvider() {
+  const first = (await providerOrder()).find((p) => readEnv(p.env));
+  return first ? { id: first.id, label: first.label, model: first.model(), env: first.env } : null;
 }
 
 export function aiReady() {
@@ -133,7 +188,7 @@ async function callOpenAiCompatible(provider, { system, messages, temperature, m
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${process.env[provider.env]}`
+      authorization: `Bearer ${readEnv(provider.env)}`
     },
     body: JSON.stringify({
       model: provider.model(),
@@ -163,7 +218,7 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
     ]
   }));
   const res = await fetchJson(
-    `${provider.base}/models/${encodeURIComponent(provider.model())}:generateContent?key=${encodeURIComponent(process.env[provider.env])}`,
+    `${provider.base}/models/${encodeURIComponent(provider.model())}:generateContent?key=${encodeURIComponent(readEnv(provider.env))}`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -189,7 +244,7 @@ async function callAnthropic(provider, { system, messages, temperature, maxToken
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'x-api-key': process.env[provider.env],
+      'x-api-key': readEnv(provider.env),
       'anthropic-version': '2023-06-01'
     },
     body: JSON.stringify({
@@ -228,7 +283,7 @@ async function callAnthropic(provider, { system, messages, temperature, maxToken
  * @returns {Promise<{text: string, provider: string, model: string}>}
  */
 export async function complete({ system = '', messages, temperature = 0.6, maxTokens = 1800, needsVision = false, prefer = null }) {
-  const candidates = (await providerOrder()).filter((p) => process.env[p.env]);
+  const candidates = (await providerOrder()).filter((p) => readEnv(p.env));
   if (!candidates.length) {
     throw new HttpError(503, 'No AI model is connected yet. Add a provider key (for example GROQ_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY) in Settings → Environment variables, then reload.', {
       code: 'no_provider',
