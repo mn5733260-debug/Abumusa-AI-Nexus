@@ -26,7 +26,7 @@ router.post('/research', wrap(async (req, res) => {
 
   let summary = null;
   let synthesisError = null;
-  if (aiReady().ready && result.sources.length) {
+  if (aiReady() && result.sources.length) {
     try {
       const sourcesBlock = result.sources
         .map((s, i) => `[${i + 1}] ${s.title} — ${s.url}\n${String(s.snippet || '').slice(0, 700)}`)
@@ -82,7 +82,7 @@ router.post('/research/trends', wrap(async (req, res) => {
   const sources = collected.filter((s) => (seen.has(s.url) ? false : seen.add(s.url))).slice(0, 18);
 
   let brief = null;
-  if (aiReady().ready && sources.length) {
+  if (aiReady() && sources.length) {
     try {
       const out = await complete({
         system: `You are ABUMUSA NEXUS AI in Social Trend Research mode. Using only the supplied public web results, produce:
@@ -332,7 +332,7 @@ async function runAgentTask(taskId) {
   };
 
   try {
-    if (!aiReady().ready) throw new HttpError(503, aiReady().reason);
+    if (!aiReady()) throw new HttpError(503, 'No AI model is connected yet. Add a provider key (for example GEMINI_API_KEY) in Settings → Environment variables, then reload.');
     await push('Understanding the request', task.goal.slice(0, 300));
 
     const planOut = await complete({
@@ -399,7 +399,7 @@ router.get('/agents', wrap(async (req, res) => {
 router.post('/agents', wrap(async (req, res) => {
   rateLimit({ key: `agent:${req.user.id}`, limit: 8, windowMs: 60000 });
   const goal = str(req.body?.goal, { field: 'Goal', required: true, max: 4000 });
-  if (!aiReady().ready) throw new HttpError(503, aiReady().reason);
+  if (!aiReady()) throw new HttpError(503, 'No AI model is connected yet. Add a provider key (for example GEMINI_API_KEY) in Settings → Environment variables, then reload.');
   const task = {
     id: id(),
     userId: req.user.id,
