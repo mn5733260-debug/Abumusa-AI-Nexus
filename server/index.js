@@ -47,7 +47,7 @@ app.get('/api/health', (req, res) => {
     time: nowIso(),
     database: store.backendKind,
     aiProviders: configuredProviders().map((p) => p.id),
-    aiReady: aiReady().ready,
+    aiReady: aiReady(),
     videoReady: videoReady().ready
   });
 });
@@ -111,7 +111,7 @@ async function main() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ABUMUSA NEXUS AI listening on http://0.0.0.0:${PORT} (db: ${store.backendKind})`);
     const ai = aiReady();
-    if (!ai.ready) console.warn('[nexus] No AI provider configured — add GROQ_API_KEY or another model key in Settings → Environment variables.');
+    if (!ai) console.warn('[nexus] No AI provider configured — add GROQ_API_KEY or another model key in Settings → Environment variables.');
     if (!videoReady().ready) console.warn('[nexus] No video provider configured — add REPLICATE_API_KEY or FAL_KEY for AI video generation.');
   });
 }
