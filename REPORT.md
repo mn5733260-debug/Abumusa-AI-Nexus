@@ -1,7 +1,7 @@
 # Deployment and Testing Report
 
 **ABUMUSA NEXUS AI** — live at <https://k6f04alr2a.dev.ap-jt.com>
-Verified build: revision 61 (`build-1796500228288-b7775232`), status **ready**.
+Verified build: revision 66 (`build-1796502270321-7968d727`), status **ready**.
 
 This report separates what was actually observed from what still needs credentials. Nothing below is
 claimed as working unless a real request produced the stated result.
@@ -17,7 +17,7 @@ claimed as working unless a real request produced the stated result.
 | Endpoint | `POST /api/chat/ephemeral` |
 | HTTP status | **200** |
 | Answer | "The sum of 17 and 25 is 42. The capital of Nigeria is Abuja." |
-| Latency | 3.5 s (repeat run) |
+| Latency | 3.5 s (repeat run); 15.4 s measured on revision 66 |
 
 The check registers a throwaway account, sends a real question and requires a non-empty model
 answer. Reproduce with:
@@ -52,6 +52,25 @@ Two independent sessions plus an anonymous client, against a conversation owned 
 Ownership failures return **404** (not 403) by design, so a foreign id reveals nothing about
 existence.
 
+### Data persistence across redeploys (verified)
+Supabase Postgres is connected and the app boots onto it: the start log shows
+`[nexus-db] connected to Postgres`, and `GET /api/health` reports `database: "postgres"`.
+
+| Step | Result |
+| --- | --- |
+| Seed account + conversation + settings | PASS (backend reported `postgres`) |
+| Redeploy → container recreated (revision 64) | container replaced |
+| Log in with the **pre-redeploy** account | **HTTP 200** |
+| Conversation `PERSIST-1796502116554` | found |
+| Settings `theme: light`, `responseStyle: concise` | preserved |
+| Second redeploy (revision 66) → same login | **HTTP 200**, conversation still present |
+
+Reproduce: `scripts/persistence-check.mjs seed` before a redeploy, `verify` after.
+
+One honest caveat: accounts created on the pre-Supabase container (revision 61) could not be carried
+over, because that container's filesystem was discarded when it was replaced. Durability starts from
+the first deploy that ran with `DATABASE_URL`.
+
 ### Build and dependencies
 - `npm run build` succeeds; client bundle ~350 kB (100 kB gzip).
 - Dependency scan: **129 packages checked, 0 findings** (OSV-Scanner). Dependency files unchanged
@@ -76,24 +95,26 @@ These features are implemented and fail with a clear, honest message rather than
 
 ## 3. Known limitations
 
-1. **Data does not survive a redeploy.** With no `DATABASE_URL`, the app falls back to a JSON file
-   inside the container, and the Free plan has no persistent disk. Verified: an account created on an
-   earlier deployment returned **401** after redeploys. Connecting Supabase fixes this with no code
-   change — the data layer switches to PostgreSQL automatically.
+1. **Data persists in Supabase Postgres** (verified, §1). If `DATABASE_URL` is ever removed the app
+   falls back to a JSON file inside the container, which does not survive recreation — keep Supabase
+   connected.
 2. **Chat is served by Gemini**, the only AI key configured for this branch. Groq and OpenRouter
    paths exist and were exercised locally, not live.
 3. **Two browser checks remain marked failed** for harness reasons, not application defects: both
    hit the per-step 6-second wait while the model was still generating (UI path ~9 s). Their
    coverage is held by the passing UI render check and the server-side persistence evidence above.
 4. **Provider latency** is model-bound (3.5–28 s observed). The Gemini call retries through
-   `gemini-3.8-flash → gemini-2.5-flash → gemini-2.0-flash` when a model id is retired.
+   `gemini-3.8-flash → gemini-2.5-flash → gemini-2.0-flash` when a model id is retired. Per-attempt
+   timeout is `AI_TIMEOUT_MS` (default 20 s) inside a 45 s Gemini budget, because the hosting proxy
+   closes a request at ~60 s; the previous 120 s timeout produced a **504 with no fallback attempted**
+   (observed once on revision 64, fixed on revision 66).
 
 ---
 
 ## 4. How to finish
 
-1. **Connect Supabase** (Settings → Supabase) → redeploy once → confirm an account created before
-   the redeploy still signs in. This is the only step that changes data durability.
+1. ~~Connect Supabase~~ — **done**. The app runs on Supabase Postgres and accounts, conversations and
+   settings survive redeploys (verified across two container recreations).
 2. Add `PAYSTACK_SECRET_KEY` (test secret) → checkout initialises and verifies server-side.
 3. Add `REPLICATE_API_KEY` or `FAL_KEY` → video generation unlocks with the 120-second free
    allowance still enforced server-side.
@@ -107,7 +128,9 @@ These features are implemented and fail with a clear, honest message rather than
 ```bash
 npm run build                                  # client build
 npm test                                       # API checks
-LIVE_URL=<url> node scripts/live-chat-check.mjs # real provider answer
+LIVE_URL=<url> node scripts/live-chat-check.mjs      # real provider answer
+LIVE_URL=<url> node scripts/persistence-check.mjs seed   # before a redeploy
+LIVE_URL=<url> node scripts/persistence-check.mjs verify # after a redeploy
 ```
 
 Environment variables are documented in [README.md](README.md).
