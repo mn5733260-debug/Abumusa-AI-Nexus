@@ -81,7 +81,16 @@ if (mode === 'seed') {
   const conversationId = conv.body?.conversation?.id;
   if (!conversationId) fail('create conversation returned no id', conv.body);
 
-  // 3. A settings change that must survive too
+  // 3. A message inside it, so message CONTENT durability is proven too
+  const marker = `PERSIST-MSG-${stamp}`;
+  const posted = await json(`/api/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ content: marker, mode: 'general' })
+  });
+  if (!posted.res.ok) fail(`post message returned ${posted.res.status}`, posted.body);
+
+  // 4. A settings change that must survive too
   const settings = await json('/api/settings', {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', cookie },
@@ -89,11 +98,12 @@ if (mode === 'seed') {
   });
   if (!settings.res.ok) fail(`update settings returned ${settings.res.status}`, settings.body);
 
-  const state = { email, password, title, conversationId, userId, seededAt: new Date().toISOString() };
+  const state = { email, password, title, conversationId, userId, marker, seededAt: new Date().toISOString() };
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 
   console.log('\nseeded account   :', email);
   console.log('seeded conv id   :', conversationId);
+  console.log('seeded message   :', marker);
   console.log('marker title     :', title);
   console.log('state file       :', stateFile);
   console.log('\nPASS: seeded on postgres. Redeploy now, then run: node scripts/persistence-check.mjs verify');
@@ -128,7 +138,13 @@ if (mode === 'seed') {
 
   const detail = await json(`/api/conversations/${found.id}`, { headers: { cookie } });
   if (!detail.res.ok) fail(`read conversation returned ${detail.res.status}`, detail.body);
-  console.log('messages kept    :', (detail.body?.messages || []).length);
+  const kept = detail.body?.messages || [];
+  console.log('messages kept    :', kept.length);
+  if (state.marker) {
+    const hit = kept.find((m) => String(m.content || '').includes(state.marker));
+    if (!hit) fail(`message "${state.marker}" did not survive the redeploy`, kept.map((m) => String(m.content || '').slice(0, 60)));
+    console.log('message survived :', state.marker, '| role:', hit.role);
+  }
 
   // 3. The setting must still be applied
   const settings = await json('/api/settings', { headers: { cookie } });
