@@ -228,6 +228,7 @@ export const COLLECTIONS = {
   videos: 'video_jobs',
   payments: 'payments',
   agents: 'agent_tasks',
+  codeRuns: 'code_runs',
   errors: 'error_log',
   appSettings: 'app_settings'
 };
