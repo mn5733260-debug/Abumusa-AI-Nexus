@@ -63,6 +63,7 @@ Supabase Postgres is connected and the app boots onto it: the start log shows
 | Log in with the **pre-redeploy** account | **HTTP 200** |
 | Conversation `PERSIST-1796502116554` | found |
 | Settings `theme: light`, `responseStyle: concise` | preserved |
+| Message `PERSIST-MSG-1796502385711` inside the conversation | **survived** — 2 messages read back, seeded text intact |
 | Second redeploy (revision 66) → same login | **HTTP 200**, conversation still present |
 
 Reproduce: `scripts/persistence-check.mjs seed` before a redeploy, `verify` after.
