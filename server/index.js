@@ -52,7 +52,8 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.use('/api/meta', metaRouter);
+// metaRouter defines '/meta' internally, so mount it on /api (=> GET /api/meta).
+app.use('/api', metaRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/islam', islamRouter);
 app.use('/api/billing', billingRouter);
