@@ -1,6 +1,9 @@
 import { store, COLLECTIONS } from '../db.js';
 import { HttpError, fetchJson, truncate } from '../util.js';
 
+// Google retires Gemini model ids, so keep current alternatives to try in order.
+const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+
 const PROVIDERS = [
   {
     id: 'groq',
