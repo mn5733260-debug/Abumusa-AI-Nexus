@@ -1,7 +1,7 @@
 import express from 'express';
 import { store, COLLECTIONS } from '../db.js';
 import { wrap } from '../util.js';
-import { providerCatalog, aiReady } from '../ai/llm.js';
+import { providerCatalog, aiReady, activeProvider, preferredProviderId } from '../ai/llm.js';
 import { videoProviders, FREE_VIDEO_SECONDS, PREMIUM_VIDEO_SECONDS } from '../ai/video.js';
 import { imageProviderStatus, STYLES } from '../ai/images.js';
 import { researchProviderStatus } from '../ai/research.js';
@@ -33,7 +33,12 @@ router.get('/meta', wrap(async (req, res) => {
       version: '1.0.0'
     },
     modes: Object.values(MODES).map(({ id, label, tagline, icon }) => ({ id, label, tagline, icon })),
-    ai: { ready: aiReady(), providers: providerCatalog() },
+    ai: {
+      ready: aiReady(),
+      preferred: preferredProviderId(),
+      active: await activeProvider(),
+      providers: providerCatalog()
+    },
     video: {
       providers: videoProviders(),
       freeSeconds: FREE_VIDEO_SECONDS,
