@@ -1,0 +1,260 @@
+import { store, COLLECTIONS } from '../db.js';
+import { HttpError, fetchJson, truncate } from '../util.js';
+
+const PROVIDERS = [
+  {
+    id: 'groq',
+    label: 'Groq',
+    env: 'GROQ_API_KEY',
+    kind: 'openai',
+    base: 'https://api.groq.com/openai/v1',
+    model: () => process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+    vision: false
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    env: 'OPENAI_API_KEY',
+    kind: 'openai',
+    base: 'https://api.openai.com/v1',
+    model: () => process.env.OPENAI_MODEL || 'gpt-4o-mini',
+    vision: true
+  },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    env: 'GEMINI_API_KEY',
+    kind: 'gemini',
+    base: 'https://generativelanguage.googleapis.com/v1beta',
+    model: () => process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+    vision: true
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    env: 'OPENROUTER_API_KEY',
+    kind: 'openai',
+    base: 'https://openrouter.ai/api/v1',
+    model: () => process.env.OPENROUTER_MODEL || 'openrouter/auto',
+    vision: true
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    env: 'MISTRAL_API_KEY',
+    kind: 'openai',
+    base: 'https://api.mistral.ai/v1',
+    model: () => process.env.MISTRAL_MODEL || 'mistral-large-latest',
+    vision: false
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    env: 'DEEPSEEK_API_KEY',
+    kind: 'openai',
+    base: 'https://api.deepseek.com/v1',
+    model: () => process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+    vision: false
+  },
+  {
+    id: 'together',
+    label: 'Together AI',
+    env: 'TOGETHER_API_KEY',
+    kind: 'openai',
+    base: 'https://api.together.xyz/v1',
+    model: () => process.env.TOGETHER_MODEL || 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    vision: false
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    env: 'ANTHROPIC_API_KEY',
+    kind: 'anthropic',
+    base: 'https://api.anthropic.com/v1',
+    model: () => process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5',
+    vision: true
+  }
+];
+
+export function providerCatalog() {
+  return PROVIDERS.map((p) => ({
+    id: p.id,
+    label: p.label,
+    env: p.env,
+    configured: Boolean(process.env[p.env]),
+    model: p.model(),
+    vision: p.vision
+  }));
+}
+
+export function configuredProviders() {
+  return PROVIDERS.filter((p) => process.env[p.env]);
+}
+
+export async function providerOrder() {
+  const doc = await store.get(COLLECTIONS.appSettings, 'providers');
+  const order = Array.isArray(doc?.order) ? doc.order : [];
+  const disabled = new Set(Array.isArray(doc?.disabled) ? doc.disabled : []);
+  const ranked = [...PROVIDERS].sort((a, b) => {
+    const ai = order.indexOf(a.id);
+    const bi = order.indexOf(b.id);
+    if (ai === -1 && bi === -1) return 0;
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+  return ranked.filter((p) => !disabled.has(p.id));
+}
+
+export function aiReady() {
+  return configuredProviders().length > 0;
+}
+
+function toOpenAiMessages(system, messages) {
+  return [
+    ...(system ? [{ role: 'system', content: system }] : []),
+    ...messages.map((m) => {
+      if (Array.isArray(m.images) && m.images.length) {
+        return {
+          role: m.role,
+          content: [
+            { type: 'text', text: m.content || '' },
+            ...m.images.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } }))
+          ]
+        };
+      }
+      return { role: m.role, content: m.content || '' };
+    })
+  ];
+}
+
+async function callOpenAiCompatible(provider, { system, messages, temperature, maxTokens }) {
+  const res = await fetchJson(`${provider.base}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${process.env[provider.env]}`
+    },
+    body: JSON.stringify({
+      model: provider.model(),
+      messages: toOpenAiMessages(system, messages),
+      temperature,
+      max_tokens: maxTokens
+    }),
+    timeoutMs: 120000
+  });
+  if (!res.ok) {
+    const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
+    throw new HttpError(res.status === 429 ? 429 : 502, `${provider.label} request failed: ${detail}`);
+  }
+  const text = res.json?.choices?.[0]?.message?.content;
+  if (!text) throw new HttpError(502, `${provider.label} returned an empty response.`);
+  return typeof text === 'string' ? text : JSON.stringify(text);
+}
+
+async function callGemini(provider, { system, messages, temperature, maxTokens }) {
+  const contents = messages.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [
+      ...(m.content ? [{ text: m.content }] : []),
+      ...(m.images || []).map((img) => ({
+        inline_data: { mime_type: img.mimeType || 'image/jpeg', data: String(img.dataUrl).split(',')[1] || '' }
+      }))
+    ]
+  }));
+  const res = await fetchJson(
+    `${provider.base}/models/${encodeURIComponent(provider.model())}:generateContent?key=${encodeURIComponent(process.env[provider.env])}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents,
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        generationConfig: { temperature, maxOutputTokens: maxTokens }
+      }),
+      timeoutMs: 120000
+    }
+  );
+  if (!res.ok) {
+    const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
+    throw new HttpError(502, `${provider.label} request failed: ${detail}`);
+  }
+  const text = (res.json?.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join('\n');
+  if (!text) throw new HttpError(502, `${provider.label} returned an empty response.`);
+  return text;
+}
+
+async function callAnthropic(provider, { system, messages, temperature, maxTokens }) {
+  const res = await fetchJson(`${provider.base}/messages`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': process.env[provider.env],
+      'anthropic-version': '2023-06-01'
+    },
+    body: JSON.stringify({
+      model: provider.model(),
+      max_tokens: maxTokens,
+      temperature,
+      ...(system ? { system } : {}),
+      messages: messages.map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: [
+          ...(m.content ? [{ type: 'text', text: m.content }] : []),
+          ...(m.images || []).map((img) => ({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: img.mimeType || 'image/jpeg',
+              data: String(img.dataUrl).split(',')[1] || ''
+            }
+          }))
+        ]
+      }))
+    }),
+    timeoutMs: 120000
+  });
+  if (!res.ok) {
+    const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
+    throw new HttpError(502, `${provider.label} request failed: ${detail}`);
+  }
+  const text = (res.json?.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+  if (!text) throw new HttpError(502, `${provider.label} returned an empty response.`);
+  return text;
+}
+
+/**
+ * Run a completion against the first healthy configured provider.
+ * @returns {Promise<{text: string, provider: string, model: string}>}
+ */
+export async function complete({ system = '', messages, temperature = 0.6, maxTokens = 1800, needsVision = false, prefer = null }) {
+  const candidates = (await providerOrder()).filter((p) => process.env[p.env]);
+  if (!candidates.length) {
+    throw new HttpError(503, 'No AI model is connected yet. Add a provider key (for example GROQ_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY) in Settings → Environment variables, then reload.', {
+      code: 'no_provider',
+      providers: providerCatalog()
+    });
+  }
+  const ordered = prefer
+    ? [...candidates].sort((a, b) => (a.id === prefer ? -1 : b.id === prefer ? 1 : 0))
+    : candidates;
+  const usable = needsVision ? ordered.filter((p) => p.vision) : ordered;
+  const list = usable.length ? usable : ordered;
+  const failures = [];
+  for (const provider of list) {
+    try {
+      const payload = { system, messages, temperature, maxTokens };
+      const text =
+        provider.kind === 'gemini'
+          ? await callGemini(provider, payload)
+          : provider.kind === 'anthropic'
+            ? await callAnthropic(provider, payload)
+            : await callOpenAiCompatible(provider, payload);
+      return { text: String(text).trim(), provider: provider.id, model: provider.model() };
+    } catch (err) {
+      failures.push(`${provider.id}: ${err.message}`);
+      console.error(`[nexus-ai] ${provider.id} failed:`, err.message);
+    }
+  }
+  throw new HttpError(502, `All connected AI providers failed. ${failures.join(' | ')}`, { code: 'provider_failure' });
+}
