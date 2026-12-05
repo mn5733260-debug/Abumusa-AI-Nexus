@@ -109,6 +109,9 @@ async function openalex(query, limit) {
   }));
 }
 
+// Route modules import this name when reporting provider readiness.
+export const researchProviderStatus = researchProviders;
+
 export function researchProviders() {
   return [
     { id: 'tavily', label: 'Tavily', env: 'TAVILY_API_KEY', configured: Boolean(process.env.TAVILY_API_KEY) },
