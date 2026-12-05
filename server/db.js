@@ -136,6 +136,7 @@ class PgBackend {
   }
 
   async put(collection, doc) {
+    if (!collection) throw new Error('store.put requires a collection name — check the COLLECTIONS keys in server/db.js');
     await this.pool.query(
       `INSERT INTO nexus_documents (collection, id, data, updated_at) VALUES ($1, $2, $3, now())
        ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
