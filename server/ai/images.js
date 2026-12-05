@@ -29,6 +29,9 @@ export function imageCapabilities() {
   };
 }
 
+// Alias kept for route modules that report provider readiness.
+export const imageProviderStatus = imageCapabilities;
+
 function ensureDir() {
   fs.mkdirSync(IMAGE_DIR, { recursive: true });
 }
