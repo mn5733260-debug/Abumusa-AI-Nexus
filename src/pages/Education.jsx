@@ -34,7 +34,7 @@ export default function EducationPage() {
     try {
       const data = await api('/chat/ephemeral', { method: 'POST', body: { content: text, mode } });
       const payload = {
-        text: data.message?.content || data.reply || '',
+        text: data.content || data.message?.content || '',
         sources: data.sources || [],
         notes: data.notes || null,
         provider: data.provider || null,
