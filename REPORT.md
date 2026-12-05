@@ -135,3 +135,23 @@ LIVE_URL=<url> node scripts/persistence-check.mjs verify # after a redeploy
 ```
 
 Environment variables are documented in [README.md](README.md).
+
+## Bugs found and fixed during live verification
+
+All three were caught by exercising the deployed app rather than by reading code, and each was confirmed fixed on the live URL.
+
+| Bug | Symptom | Cause | Fix |
+| --- | --- | --- | --- |
+| Chat 504 | `POST /api/chat` returned a gateway 504 after 60 s | provider timeout (120 s) exceeded the hosting proxy limit, so no fallback ever ran | per-attempt `AI_TIMEOUT_MS` 40 s, total budget `AI_TOTAL_BUDGET_MS` 52 s |
+| Agents and video always unavailable | `POST /api/agents` and video generation returned 503 with an empty message; research silently dropped its citations | `tools.js` called `aiReady().ready`, but `aiReady()` returns a boolean, so the check was always falsy | all four call sites now use `aiReady()` and report a real message |
+| Code Studio 500 | `POST /api/code` returned 500 and no run was ever saved | `COLLECTIONS` had no `codeRuns` key, so `store.put()` sent `collection = null` and Postgres rejected the row | added `codeRuns: 'code_runs'` and a guard in `PgBackend.put` that fails with a clear message |
+
+Provider-side note: Gemini intermittently returns "model is currently experiencing high demand". With a single provider configured there is no fallback, so this surfaces as a 502 "All connected AI providers failed" and succeeds on retry.
+
+## Verification scripts
+
+| Script | What it proves |
+| --- | --- |
+| `node scripts/persistence-check.mjs seed` / `verify` | account, conversation, message content and settings survive a redeploy |
+| `node scripts/isolation-check.mjs` | 19 cross-user isolation checks pass (404 on foreign ids, 403 on admin) |
+| `node scripts/live-chat-check.mjs` | a real provider answers a live chat request |
