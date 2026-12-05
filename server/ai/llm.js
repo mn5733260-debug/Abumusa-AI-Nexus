@@ -2,6 +2,8 @@ import { store, COLLECTIONS } from '../db.js';
 import { HttpError, fetchJson, truncate } from '../util.js';
 
 const PROVIDERS = [
+  {
+    id: 'groq',
     label: 'Groq',
     env: 'GROQ_API_KEY',
     kind: 'openai',
@@ -75,7 +77,6 @@ const PROVIDERS = [
 ];
 
 const envKey = (value) => String(value).toUpperCase().replace(/[^A-Z0-9_]/g, '');
-
 /**
  * Read a credential. Falls back to a normalised key match so a value saved as
  * "(GROQ_API_KEY)" or " groq_api_key " is still honoured instead of silently
@@ -215,26 +216,38 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
       }))
     ]
   }));
-  const res = await fetchJson(
-    `${provider.base}/models/${encodeURIComponent(provider.model())}:generateContent?key=${encodeURIComponent(readEnv(provider.env))}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents,
-        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-        generationConfig: { temperature, maxOutputTokens: maxTokens }
-      }),
-      timeoutMs: 120000
+  const key = encodeURIComponent(readEnv(provider.env));
+  const payload = JSON.stringify({
+    contents,
+    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+    generationConfig: { temperature, maxOutputTokens: maxTokens }
+  });
+  // Google retires model ids periodically, so try the configured model first and
+  // fall back through current ids instead of failing the whole chat turn.
+  const candidates = [...new Set([provider.model(), ...GEMINI_MODEL_FALLBACKS].filter(Boolean))];
+  let lastError = '';
+  for (const model of candidates) {
+    const res = await fetchJson(
+      `${provider.base}/models/${encodeURIComponent(model)}:generateContent?key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: payload,
+        timeoutMs: 120000
+      }
+    );
+    if (res.ok) {
+      const text = (res.json?.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join('\n');
+      if (text) return text;
+      lastError = `${provider.label} returned an empty response from ${model}.`;
+      continue;
     }
-  );
-  if (!res.ok) {
     const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
-    throw new HttpError(502, `${provider.label} request failed: ${detail}`);
+    lastError = `${provider.label} request failed (${model}): ${detail}`;
+    const retirable = res.status === 404 || /not found|no longer available|not supported|unsupported|does not exist|deprecated/i.test(detail);
+    if (!retirable) break;
   }
-  const text = (res.json?.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join('\n');
-  if (!text) throw new HttpError(502, `${provider.label} returned an empty response.`);
-  return text;
+  throw new HttpError(502, lastError || `${provider.label} request failed.`);
 }
 
 async function callAnthropic(provider, { system, messages, temperature, maxTokens }) {
