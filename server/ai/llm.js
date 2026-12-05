@@ -2,8 +2,6 @@ import { store, COLLECTIONS } from '../db.js';
 import { HttpError, fetchJson, truncate } from '../util.js';
 
 const PROVIDERS = [
-  {
-    id: 'groq',
     label: 'Groq',
     env: 'GROQ_API_KEY',
     kind: 'openai',
@@ -26,7 +24,7 @@ const PROVIDERS = [
     env: 'GEMINI_API_KEY',
     kind: 'gemini',
     base: 'https://generativelanguage.googleapis.com/v1beta',
-    model: () => process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+    model: () => process.env.GEMINI_MODEL || 'gemini-3.8-flash',
     vision: true
   },
   {
