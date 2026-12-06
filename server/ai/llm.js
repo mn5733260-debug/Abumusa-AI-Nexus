@@ -9,11 +9,15 @@ const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash']; // gemi
 const OPENROUTER_FREE_MODELS = [
   'meta-llama/llama-3.3-70b-instruct:free',
   'deepseek/deepseek-chat-v3-0324:free',
-  'qwen/qwen-2.5-72b-instruct:free',
-  'google/gemma-3-27b-it:free'
+  'deepseek/deepseek-r1:free',
+  'qwen/qwen3-235b-a22b:free',
+  'mistralai/mistral-small-3.2-24b-instruct:free',
+  'google/gemma-3-12b-it:free',
+  'z-ai/glm-4.5-air:free',
+  'openai/gpt-oss-20b:free'
 ];
 const OPENROUTER_FREE_VISION = [
-  'google/gemma-3-27b-it:free',
+  'google/gemma-3-12b-it:free',
   'qwen/qwen2.5-vl-72b-instruct:free',
   'meta-llama/llama-3.2-11b-vision-instruct:free'
 ];
@@ -226,6 +230,7 @@ async function callOpenAiCompatible(provider, { system, messages, temperature, m
   const models = provider.models ? provider.models(needsVision) : [provider.model()];
   const candidates = [...new Set(models.filter(Boolean))];
   const startedAt = Date.now();
+  const attempts = [];
   let lastError = null;
   for (const model of candidates) {
     const remaining = GEMINI_TOTAL_BUDGET_MS - (Date.now() - startedAt);
@@ -249,6 +254,10 @@ async function callOpenAiCompatible(provider, { system, messages, temperature, m
     });
     if (!res.ok) {
       const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 300);
+      // Log every rejection: free-tier model ids are retired often, so the exact
+      // reason per model is what makes the failure diagnosable.
+      console.error(`[nexus-ai] ${provider.id} model ${model} -> HTTP ${res.status}: ${detail}`);
+      attempts.push(`${model} (${res.status}): ${detail}`);
       lastError = new HttpError(res.status === 429 ? 429 : 502, `${provider.label} request failed (${model}): ${detail}`);
       // A paid model on a zero-credit account, a rate-limited or a retired model id
       // must not stop the chain: the next free model can still answer.
@@ -270,7 +279,6 @@ async function callOpenAiCompatible(provider, { system, messages, temperature, m
     return { text: typeof text === 'string' ? text : JSON.stringify(text), model };
   }
   throw lastError || new HttpError(502, `${provider.label} request failed.`);
-}
 
 async function callGemini(provider, { system, messages, temperature, maxTokens }) {
   const contents = messages.map((m) => ({
