@@ -335,5 +335,16 @@ export async function complete({ system = '', messages, temperature = 0.6, maxTo
       console.error(`[nexus-ai] ${provider.id} failed:`, err.message);
     }
   }
+  // Quota exhaustion is not a server fault. Report it as an actionable limit so
+  // the UI can explain what to do, instead of dumping a raw provider error.
+  const quotaHit =
+    failures.length > 0 && failures.every((f) => /quota|rate.?limit|429|RESOURCE_EXHAUSTED/i.test(f));
+  if (quotaHit) {
+    throw new HttpError(
+      429,
+      'The connected AI provider has reached its usage limit for now. The Gemini free tier allows a limited number of requests per day and that allowance is currently used up. Chat, image analysis, the coding builder and research resume when the quota resets, or immediately if another provider key (GROQ_API_KEY, OPENROUTER_API_KEY or OPENAI_API_KEY) is added in Settings \u2192 Environment variables.',
+      { code: 'quota_exhausted', failures }
+    );
+  }
   throw new HttpError(502, `All connected AI providers failed. ${failures.join(' | ')}`, { code: 'provider_failure' });
 }
