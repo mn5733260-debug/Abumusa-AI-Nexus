@@ -77,7 +77,9 @@ if (convId) {
   say(`Answered by provider: ${answeredBy ?? 'unknown'} (model: ${reply.json?.model ?? 'n/a'})`);
   say(`Answer preview: ${answer.slice(0, 80) || '(none)'}`);
   if (reply.status !== 201 || !answer) {
-    problems.push(`Live generation failed: HTTP ${reply.status} ${reply.json?.error || ''} ${reply.json?.code || ''}`.trim());
+    const why = reply.json?.error || reply.json?.details?.code || reply.text;
+    say(`Provider message: ${String(why || '').replace(/\s+/g, ' ').slice(0, 300)}`);
+    problems.push(`Live generation failed: HTTP ${reply.status} ${reply.json?.details?.code || ''}`.trim());
   }
 }
 
