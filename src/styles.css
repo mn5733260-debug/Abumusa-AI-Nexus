@@ -1566,3 +1566,25 @@ html[data-theme='light'] .codeblock {
     transform: scale(1.04);
   }
 }
+
+/* ------------------------------ live voice ------------------------------ */
+.voice-page { display: flex; flex-direction: column; gap: 18px; }
+.voice-stage { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 16px; border-radius: 20px; background: radial-gradient(circle at 50% 0%, rgba(50, 214, 192, 0.12), transparent 65%); }
+.mic-orb { width: 132px; height: 132px; border-radius: 50%; border: 1px solid rgba(167, 139, 250, 0.45); background: radial-gradient(circle at 35% 30%, #32d6c0, #17142f 72%); display: grid; place-items: center; cursor: pointer; transition: transform 0.18s ease, box-shadow 0.25s ease; }
+.mic-orb:hover { transform: scale(1.03); }
+.mic-orb-core { width: 34px; height: 34px; border-radius: 50%; background: #f8f7fc; opacity: 0.92; }
+.mic-orb.listening { animation: orbPulse 1.6s ease-in-out infinite; }
+.mic-orb.thinking { border-color: rgba(167, 139, 250, 0.8); }
+.mic-orb.speaking { box-shadow: 0 0 0 14px rgba(50, 214, 192, 0.16), 0 0 42px rgba(50, 214, 192, 0.45); }
+@keyframes orbPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(50, 214, 192, 0.35); } 50% { box-shadow: 0 0 0 18px rgba(50, 214, 192, 0); } }
+.voice-status { font-weight: 600; margin: 0; }
+.voice-draft { color: #a78bfa; margin: 0; font-style: italic; }
+.voice-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+.voice-transcript { display: flex; flex-direction: column; gap: 12px; }
+.voice-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; }
+.voice-turn { padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
+.voice-turn.user { border-left: 3px solid #32d6c0; }
+.voice-turn.assistant { border-left: 3px solid #a78bfa; }
+.voice-turn-who { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
+.voice-turn p { margin: 6px 0 0; white-space: pre-wrap; }
+@media (max-width: 640px) { .mic-orb { width: 112px; height: 112px; } .voice-stage { padding: 18px 12px; } }
