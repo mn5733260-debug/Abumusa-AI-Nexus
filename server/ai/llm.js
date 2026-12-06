@@ -258,7 +258,9 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
     const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
     lastError = `${provider.label} request failed (${model}): ${detail}`;
     const retirable = res.status === 404 || /not found|no longer available|not supported|unsupported|does not exist|deprecated/i.test(detail);
-    if (!retirable) break;
+    // Quotas and rate limits apply per model, so the next model may still answer.
+    const quotaBlocked = res.status === 429 || /quota|rate.?limit|resource_exhausted/i.test(detail);
+    if (!retirable && !quotaBlocked) break;
   }
   throw new HttpError(502, lastError || `${provider.label} request failed.`);
 }
