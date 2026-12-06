@@ -12,6 +12,11 @@ import assert from 'node:assert';
 const PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
+const { initStore } = await import('../server/db.js');
+// The server calls initStore() in main(); provider ordering reads app settings,
+// so the module cannot be exercised before the store exists.
+await initStore();
+
 const { analyzeImage, editImage, imageFilePath } = await import('../server/ai/images.js');
 
 const statusOf = async (fn) => {
