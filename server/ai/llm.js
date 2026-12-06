@@ -2,7 +2,7 @@ import { store, COLLECTIONS } from '../db.js';
 import { HttpError, fetchJson, truncate } from '../util.js';
 
 // Google retires Gemini model ids, so keep current alternatives to try in order.
-const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash']; // gemini-2.0-flash is retired by Google
 
 // The hosting proxy closes the request at ~60s, so no single provider attempt may
 // run longer than that or a slow model turns into a 504 with no fallback tried.
@@ -234,6 +234,7 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
   // fall back through current ids instead of failing the whole chat turn.
   const candidates = [...new Set([provider.model(), ...GEMINI_MODEL_FALLBACKS].filter(Boolean))];
   let lastError = '';
+  let quotaError = '';
   const startedAt = Date.now();
   for (const model of candidates) {
     if (Date.now() - startedAt > GEMINI_TOTAL_BUDGET_MS) {
@@ -260,9 +261,15 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
     const retirable = res.status === 404 || /not found|no longer available|not supported|unsupported|does not exist|deprecated/i.test(detail);
     // Quotas and rate limits apply per model, so the next model may still answer.
     const quotaBlocked = res.status === 429 || /quota|rate.?limit|resource_exhausted/i.test(detail);
-    if (!retirable && !quotaBlocked) break;
+    if (quotaBlocked) {
+      quotaError = lastError;
+      continue;
+    }
+    if (!retirable) break;
   }
-  throw new HttpError(502, lastError || `${provider.label} request failed.`);
+  // Prefer the quota explanation: it is the actionable cause, while a retired
+  // model id from a later fallback would mask what the user can actually do.
+  throw new HttpError(502, quotaError || lastError || `${provider.label} request failed.`);
 }
 
 async function callAnthropic(provider, { system, messages, temperature, maxTokens }) {
