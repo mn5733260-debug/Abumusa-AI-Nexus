@@ -424,11 +424,14 @@ export async function complete({ system = '', messages, temperature = 0.6, maxTo
   // Quota exhaustion is not a server fault. Report it as an actionable limit so
   // the UI can explain what to do, instead of dumping a raw provider error.
   const quotaHit =
-    failures.length > 0 && failures.every((f) => /quota|rate.?limit|429|RESOURCE_EXHAUSTED/i.test(f));
+    failures.length > 0 &&
+    failures.every((f) =>
+      /quota|rate.?limit|\b429\b|\b402\b|RESOURCE_EXHAUSTED|credit|billing|payment|unavailable for free/i.test(f)
+    );
   if (quotaHit) {
     throw new HttpError(
       429,
-      'The connected AI provider has reached its usage limit for now. The Gemini free tier allows a limited number of requests per day, and OpenRouter free models are rate limited as well. Chat, image analysis, the coding builder and research resume when the allowance resets, or immediately if credits or another provider key (GROQ_API_KEY or OPENAI_API_KEY) are added in Settings \u2192 Environment variables.',
+      'No connected AI provider can answer right now. The Gemini free tier allowance for today is used up, and this OpenRouter key cannot use the free models: OpenRouter answered "This model is unavailable for free" for every free model the app tried. Chat, image analysis, the coding builder, agents and research resume after the daily Gemini reset, or immediately once either a GROQ_API_KEY (free, no card, from console.groq.com) or OpenRouter credits are added in Settings \u2192 Environment variables.',
       { code: 'quota_exhausted', failures }
     );
   }
