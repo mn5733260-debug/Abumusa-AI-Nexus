@@ -1,4 +1,4 @@
-import { HttpError, truncate } from '../util.js';
+import { HttpError, fetchJson, truncate } from '../util.js';
 import { readEnv } from './llm.js';
 
 /**
