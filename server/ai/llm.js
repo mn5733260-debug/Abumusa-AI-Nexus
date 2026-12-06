@@ -4,6 +4,31 @@ import { HttpError, fetchJson, truncate } from '../util.js';
 // Google retires Gemini model ids, so keep current alternatives to try in order.
 const GEMINI_MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash']; // gemini-2.0-flash is retired by Google
 
+// OpenRouter ":free" models cost nothing, so a zero-credit key can still serve
+// chat. They are tried best-first and an unavailable id is skipped, never fatal.
+const OPENROUTER_FREE_MODELS = [
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'deepseek/deepseek-chat-v3-0324:free',
+  'qwen/qwen-2.5-72b-instruct:free',
+  'google/gemma-3-27b-it:free'
+];
+const OPENROUTER_FREE_VISION = [
+  'google/gemma-3-27b-it:free',
+  'qwen/qwen2.5-vl-72b-instruct:free',
+  'meta-llama/llama-3.2-11b-vision-instruct:free'
+];
+
+// A provider that just ran out of quota or credits is skipped for a while, so the
+// next turn does not waste a request (and mobile data) retrying a dead provider.
+const providerCooldowns = new Map();
+const COOLDOWN_MS = Number(process.env.AI_PROVIDER_COOLDOWN_MS || 15 * 60 * 1000);
+const coolingDown = (id) => (providerCooldowns.get(id) || 0) > Date.now();
+const noteProviderFailure = (id, message) => {
+  if (/quota|credit|rate.?limit|resource_exhausted|\b429\b|\b402\b/i.test(String(message))) {
+    providerCooldowns.set(id, Date.now() + COOLDOWN_MS);
+  }
+};
+
 // The hosting proxy closes the request at ~60s, so no single provider attempt may
 // run longer than that or a slow model turns into a 504 with no fallback tried.
 const PROVIDER_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 40000);
@@ -43,7 +68,14 @@ const PROVIDERS = [
     env: 'OPENROUTER_API_KEY',
     kind: 'openai',
     base: 'https://openrouter.ai/api/v1',
-    model: () => process.env.OPENROUTER_MODEL || 'openrouter/auto',
+    // Free-tier models are the default so a zero-balance account still works; a
+    // paid model is only tried first when OPENROUTER_MODEL pins one explicitly.
+    model: () => process.env.OPENROUTER_MODEL || OPENROUTER_FREE_MODELS[0],
+    models: (needsVision) => [
+      ...(process.env.OPENROUTER_MODEL ? [process.env.OPENROUTER_MODEL] : []),
+      ...(needsVision ? OPENROUTER_FREE_VISION : []),
+      ...OPENROUTER_FREE_MODELS
+    ],
     vision: true
   },
   {
@@ -190,28 +222,54 @@ function toOpenAiMessages(system, messages) {
   ];
 }
 
-async function callOpenAiCompatible(provider, { system, messages, temperature, maxTokens }) {
-  const res = await fetchJson(`${provider.base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${readEnv(provider.env)}`
-    },
-    body: JSON.stringify({
-      model: provider.model(),
-      messages: toOpenAiMessages(system, messages),
-      temperature,
-      max_tokens: maxTokens
-    }),
-    timeoutMs: PROVIDER_TIMEOUT_MS
-  });
-  if (!res.ok) {
-    const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 400);
-    throw new HttpError(res.status === 429 ? 429 : 502, `${provider.label} request failed: ${detail}`);
+async function callOpenAiCompatible(provider, { system, messages, temperature, maxTokens, needsVision = false }) {
+  const models = provider.models ? provider.models(needsVision) : [provider.model()];
+  const candidates = [...new Set(models.filter(Boolean))];
+  const startedAt = Date.now();
+  let lastError = null;
+  for (const model of candidates) {
+    const remaining = GEMINI_TOTAL_BUDGET_MS - (Date.now() - startedAt);
+    if (remaining < 3000) break;
+    const res = await fetchJson(`${provider.base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${readEnv(provider.env)}`,
+        ...(provider.id === 'openrouter'
+          ? { 'HTTP-Referer': 'https://abumusa-nexus.ai', 'X-Title': 'ABUMUSA NEXUS AI' }
+          : {})
+      },
+      body: JSON.stringify({
+        model,
+        messages: toOpenAiMessages(system, messages),
+        temperature,
+        max_tokens: maxTokens
+      }),
+      timeoutMs: Math.min(PROVIDER_TIMEOUT_MS, remaining)
+    });
+    if (!res.ok) {
+      const detail = truncate(res.json?.error?.message || res.text || `HTTP ${res.status}`, 300);
+      lastError = new HttpError(res.status === 429 ? 429 : 502, `${provider.label} request failed (${model}): ${detail}`);
+      // A paid model on a zero-credit account, a rate-limited or a retired model id
+      // must not stop the chain: the next free model can still answer.
+      const tryNext =
+        res.status === 402 ||
+        res.status === 404 ||
+        res.status === 429 ||
+        /insufficient credits|quota|rate.?limit|no endpoints|not found|unavailable|does not exist|invalid model|not a valid model/i.test(
+          detail
+        );
+      if (tryNext) continue;
+      break;
+    }
+    const text = res.json?.choices?.[0]?.message?.content;
+    if (!text) {
+      lastError = new HttpError(502, `${provider.label} returned an empty response (${model}).`);
+      continue;
+    }
+    return { text: typeof text === 'string' ? text : JSON.stringify(text), model };
   }
-  const text = res.json?.choices?.[0]?.message?.content;
-  if (!text) throw new HttpError(502, `${provider.label} returned an empty response.`);
-  return typeof text === 'string' ? text : JSON.stringify(text);
+  throw lastError || new HttpError(502, `${provider.label} request failed.`);
 }
 
 async function callGemini(provider, { system, messages, temperature, maxTokens }) {
@@ -252,7 +310,7 @@ async function callGemini(provider, { system, messages, temperature, maxTokens }
     );
     if (res.ok) {
       const text = (res.json?.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join('\n');
-      if (text) return text;
+      if (text) return { text, model };
       lastError = `${provider.label} returned an empty response from ${model}.`;
       continue;
     }
@@ -308,7 +366,7 @@ async function callAnthropic(provider, { system, messages, temperature, maxToken
   }
   const text = (res.json?.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
   if (!text) throw new HttpError(502, `${provider.label} returned an empty response.`);
-  return text;
+  return { text, model: provider.model() };
 }
 
 /**
@@ -328,19 +386,23 @@ export async function complete({ system = '', messages, temperature = 0.6, maxTo
     : candidates;
   const usable = needsVision ? ordered.filter((p) => p.vision) : ordered;
   const list = usable.length ? usable : ordered;
+  // Try providers that are not in a quota/credit cooldown first.
+  const queue = [...list].sort((a, b) => Number(coolingDown(a.id)) - Number(coolingDown(b.id)));
   const failures = [];
-  for (const provider of list) {
+  for (const provider of queue) {
     try {
-      const payload = { system, messages, temperature, maxTokens };
-      const text =
+      const payload = { system, messages, temperature, maxTokens, needsVision };
+      const out =
         provider.kind === 'gemini'
           ? await callGemini(provider, payload)
           : provider.kind === 'anthropic'
             ? await callAnthropic(provider, payload)
             : await callOpenAiCompatible(provider, payload);
-      return { text: String(text).trim(), provider: provider.id, model: provider.model() };
+      providerCooldowns.delete(provider.id);
+      return { text: String(out.text).trim(), provider: provider.id, model: out.model || provider.model() };
     } catch (err) {
       failures.push(`${provider.id}: ${err.message}`);
+      noteProviderFailure(provider.id, err.message);
       console.error(`[nexus-ai] ${provider.id} failed:`, err.message);
     }
   }
@@ -351,7 +413,7 @@ export async function complete({ system = '', messages, temperature = 0.6, maxTo
   if (quotaHit) {
     throw new HttpError(
       429,
-      'The connected AI provider has reached its usage limit for now. The Gemini free tier allows a limited number of requests per day and that allowance is currently used up. Chat, image analysis, the coding builder and research resume when the quota resets, or immediately if another provider key (GROQ_API_KEY, OPENROUTER_API_KEY or OPENAI_API_KEY) is added in Settings \u2192 Environment variables.',
+      'The connected AI provider has reached its usage limit for now. The Gemini free tier allows a limited number of requests per day, and OpenRouter free models are rate limited as well. Chat, image analysis, the coding builder and research resume when the allowance resets, or immediately if credits or another provider key (GROQ_API_KEY or OPENAI_API_KEY) are added in Settings \u2192 Environment variables.',
       { code: 'quota_exhausted', failures }
     );
   }
