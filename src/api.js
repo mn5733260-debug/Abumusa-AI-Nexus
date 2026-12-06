@@ -1,4 +1,21 @@
+// Identical GETs fired together (mount + refresh, double-clicked buttons) share one
+// request instead of sending the same bytes twice.
+const inFlight = new Map();
+
 export async function api(path, { method = 'GET', body, headers = {}, signal } = {}) {
+  const key = method === 'GET' && !body && !signal ? path : null;
+  if (key && inFlight.has(key)) return inFlight.get(key);
+  const run = request(path, { method, body, headers, signal });
+  if (!key) return run;
+  inFlight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+async function request(path, { method, body, headers, signal }) {
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
