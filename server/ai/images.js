@@ -41,13 +41,30 @@ function styleSuffix(styleId) {
 }
 
 function aspectSize(aspect) {
-  const map = { '1:1': [1024, 1024], '16:9': [1344, 768], '9:16': [768, 1344], '4:3': [1152, 896], '3:4': [896, 1152] };
-  return map[aspect] || map['1:1'];
+  // The route sends square/landscape/portrait while older callers send ratios;
+  // accept both so the requested shape is actually honoured.
+  const map = {
+    square: [1024, 1024],
+    landscape: [1344, 768],
+    portrait: [768, 1344],
+    '1:1': [1024, 1024],
+    '16:9': [1344, 768],
+    '9:16': [768, 1344],
+    '4:3': [1152, 896],
+    '3:4': [896, 1152]
+  };
+  return map[aspect] || map.square;
+}
+
+function openAiSize(aspect) {
+  if (aspect === '16:9' || aspect === 'landscape') return '1536x1024';
+  if (aspect === '9:16' || aspect === 'portrait') return '1024x1536';
+  return '1024x1024';
 }
 
 async function openAiImage(prompt, aspect) {
   const [width, height] = aspectSize(aspect);
-  const size = aspect === '1:1' ? '1024x1024' : aspect === '16:9' ? '1536x1024' : '1024x1536';
+  const size = openAiSize(aspect);
   const res = await fetchJson('https://api.openai.com/v1/images/generations', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
@@ -93,32 +110,41 @@ export async function generateImage({ prompt, style = 'none', aspect = '1:1' }) 
   return { ...result, prompt: clean, style, aspect };
 }
 
-export async function analyzeImage({ imageDataUrl, question, mimeType }) {
-  if (!imageDataUrl) throw new HttpError(400, 'Attach an image to analyse.');
-  if (!/^data:image\//.test(imageDataUrl)) throw new HttpError(400, 'Only image uploads are supported.');
+export async function analyzeImage({ imageDataUrl, dataUrl, question, mimeType }) {
+  // The route posts { dataUrl }, older callers use { imageDataUrl }; accept both
+  // or every analysis request fails with "Attach an image to analyse".
+  const source = imageDataUrl || dataUrl;
+  if (!source) throw new HttpError(400, 'Attach an image to analyse.');
+  if (!/^data:image\//.test(source)) throw new HttpError(400, 'Only image uploads are supported.');
   const ask = truncate(question || 'Describe this image in detail, then list anything important a reader should notice.', 1500);
+  const detected = /^data:(image\/[a-z0-9.+-]+)/i.exec(source)?.[1];
   const result = await complete({
     system: `You are ABUMUSA NEXUS AI analysing an image. Describe only what is visible; say explicitly when something cannot be determined from the image.
 Never guess a person's identity, and never claim to read text that is not legible. If the image contains Arabic or Hausa text, transcribe it carefully and note uncertainty.`,
-    messages: [{ role: 'user', content: ask, images: [{ dataUrl: imageDataUrl, mimeType: mimeType || 'image/jpeg' }] }],
+    messages: [{ role: 'user', content: ask, images: [{ dataUrl: source, mimeType: mimeType || detected || 'image/jpeg' }] }],
     needsVision: true,
     maxTokens: 1400
   });
-  return { analysis: result.text, provider: result.provider, model: result.model };
+  return { text: result.text, analysis: result.text, provider: result.provider, model: result.model };
 }
 
-export async function editImage({ imageDataUrl, prompt }) {
+export async function editImage({ imageDataUrl, dataUrl, prompt, instruction, preserve = [] }) {
+  // The route posts { dataUrl, instruction, preserve }; accept the older
+  // { imageDataUrl, prompt } shape too so editing is not silently dead.
+  const source = imageDataUrl || dataUrl;
+  const requested = String(instruction || prompt || '').trim();
+  if (!source || !/^data:image\//.test(source)) throw new HttpError(400, 'Attach the image you want to edit.');
+  if (requested.length < 3) throw new HttpError(400, 'Describe the edit you want.');
   if (!process.env.OPENAI_API_KEY) {
     throw new HttpError(503, 'Image editing needs an OpenAI key (OPENAI_API_KEY). Generation and analysis work without it. Add the key in Settings → Environment variables to enable editing.', { code: 'no_edit_provider' });
   }
-  if (!imageDataUrl || !/^data:image\//.test(imageDataUrl)) throw new HttpError(400, 'Attach the image you want to edit.');
-  const clean = truncate(prompt, 1200).trim();
-  if (clean.length < 3) throw new HttpError(400, 'Describe the edit you want.');
-  const [meta, base64] = imageDataUrl.split(',');
+  const clean = truncate(requested, 1200).trim();
+  const keep = Array.isArray(preserve) && preserve.length ? ` Keep these elements exactly as they are: ${preserve.join(', ')}.` : '';
+  const [meta, base64] = source.split(',');
   const mime = /data:(image\/[a-z+]+)/.exec(meta)?.[1] || 'image/png';
   const form = new FormData();
   form.append('model', process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1');
-  form.append('prompt', `${clean}. Preserve every element the user did not ask to change, including identity, clothing, background and composition.`);
+  form.append('prompt', `${clean}. Preserve every element the user did not ask to change, including identity, clothing, background and composition.${keep}`);
   form.append('image', new Blob([Buffer.from(base64, 'base64')], { type: mime }), 'input.png');
   const res = await fetch('https://api.openai.com/v1/images/edits', {
     method: 'POST',

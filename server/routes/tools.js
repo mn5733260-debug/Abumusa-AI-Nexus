@@ -3,7 +3,7 @@ import { store, COLLECTIONS } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { wrap, str, oneOf, num, rateLimit, nowIso, id, bad, notFound, HttpError } from '../util.js';
 import { webSearch, researchProviderStatus } from '../ai/research.js';
-import { generateImage, analyzeImage, editImage, STYLES, imageProviderStatus } from '../ai/images.js';
+import { generateImage, analyzeImage, editImage, imageFilePath, STYLES, imageProviderStatus } from '../ai/images.js';
 import { startVideoJob, pollVideoJob, videoProviders, FREE_VIDEO_SECONDS, PREMIUM_VIDEO_SECONDS } from '../ai/video.js';
 import { complete, aiReady } from '../ai/llm.js';
 
@@ -124,6 +124,15 @@ router.get('/images', wrap(async (req, res) => {
   res.json({ images: images.slice(0, 60) });
 }));
 
+// Generated OpenAI images are written to disk and referenced as /api/images/file/<name>.
+// Without this route every stored generation renders as a broken image.
+router.get('/images/file/:name', wrap(async (req, res) => {
+  const file = imageFilePath(req.params.name);
+  if (!file) throw notFound('Image not found.');
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.sendFile(file);
+}));
+
 router.post('/images/generate', wrap(async (req, res) => {
   rateLimit({ key: `imggen:${req.user.id}`, limit: 12, windowMs: 60000 });
   const prompt = str(req.body?.prompt, { field: 'Prompt', required: true, max: 1500 });
@@ -155,6 +164,7 @@ router.post('/images/analyze', wrap(async (req, res) => {
   if (!dataUrl.startsWith('data:image/')) throw bad('Upload a PNG, JPEG, WebP or GIF image.');
   const question = str(req.body?.question, { field: 'Question', max: 1000 }) || 'Describe this image in detail, then note any text, diagrams or data it contains.';
   const result = await analyzeImage({ dataUrl, question });
+  const analysisText = result.analysis || result.text || '';
   const record = {
     id: id(),
     userId: req.user.id,
@@ -163,11 +173,11 @@ router.post('/images/analyze', wrap(async (req, res) => {
     provider: result.provider,
     model: result.model,
     url: null,
-    analysis: result.text,
+    analysis: analysisText,
     createdAt: nowIso()
   };
   await store.put(COLLECTIONS.images, record);
-  res.json({ analysis: result.text, provider: result.provider, model: result.model, image: record });
+  res.json({ analysis: analysisText, provider: result.provider, model: result.model, image: record });
 }));
 
 router.post('/images/edit', wrap(async (req, res) => {
