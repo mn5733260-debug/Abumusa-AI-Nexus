@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +34,19 @@ app.use((req, res, next) => {
   next();
 });
 
+// Text responses (JSON, HTML, JS, CSS) compress on the wire, so the same content
+// costs less mobile data. Binary media is left uncompressed on purpose.
+app.use(
+  compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      const type = res.getHeader('Content-Type');
+      if (typeof type === 'string' && /^(image|audio|video)\//.test(type)) return false;
+      return compression.filter(req, res);
+    }
+  })
+);
+
 // Paystack webhook must see the raw body for signature verification.
 app.post('/api/billing/webhook', express.raw({ type: '*/*', limit: '1mb' }), paystackWebhookHandler);
 
@@ -66,7 +80,19 @@ app.use('/api', (req, res) => {
 });
 
 if (fs.existsSync(DIST)) {
-  app.use(express.static(DIST, { index: false, maxAge: '1h' }));
+  app.use(
+    express.static(DIST, {
+      index: false,
+      maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        // Vite fingerprints filenames under /assets, so a returning visitor never
+        // re-downloads them; index.html stays short-lived to pick up new builds.
+        if (/[\\/]assets[\\/]/.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      }
+    })
+  );
   app.get(/^\/(?!api\/).*/, (req, res, next) => {
     if (req.method !== 'GET') return next();
     res.sendFile(path.join(DIST, 'index.html'), (err) => (err ? next(err) : undefined));

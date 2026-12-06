@@ -23,6 +23,8 @@ export default function AgentsPage() {
     (id) => {
       stop();
       timerRef.current = setInterval(async () => {
+        // No polling from a hidden tab — avoids paying for updates nobody reads.
+        if (typeof document !== 'undefined' && document.hidden) return;
         try {
           const data = await api(`/agents/${id}`);
           setTask(data.task);

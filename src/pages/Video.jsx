@@ -58,6 +58,9 @@ export default function VideoPage({ navigate }) {
         pollsRef.current = 0;
         stopPolling();
         pollRef.current = setInterval(() => {
+          // Skip polls while the tab is hidden: a background tab should not spend
+          // mobile data asking about jobs nobody is watching.
+          if (typeof document !== 'undefined' && document.hidden) return;
           pollsRef.current += 1;
           if (pollsRef.current > 60) return stopPolling();
           active.forEach((v) => poll(v.id));
@@ -89,6 +92,7 @@ export default function VideoPage({ navigate }) {
       stopPolling();
       pollsRef.current = 0;
       pollRef.current = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         pollsRef.current += 1;
         if (pollsRef.current > 60) {
           stopPolling();
