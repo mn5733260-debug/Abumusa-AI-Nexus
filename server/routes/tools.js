@@ -4,6 +4,7 @@ import { requireAuth } from '../auth.js';
 import { wrap, str, oneOf, num, rateLimit, nowIso, id, bad, notFound, HttpError } from '../util.js';
 import { webSearch, researchProviderStatus } from '../ai/research.js';
 import { generateImage, analyzeImage, editImage, imageFilePath, STYLES, imageProviderStatus } from '../ai/images.js';
+import { synthesizeSpeech, ttsProviders, VOICE_OPTIONS } from '../ai/voice.js';
 import { startVideoJob, pollVideoJob, videoProviders, FREE_VIDEO_SECONDS, PREMIUM_VIDEO_SECONDS } from '../ai/video.js';
 import { complete, aiReady } from '../ai/llm.js';
 
@@ -111,6 +112,26 @@ Never invent metrics, view counts, follower counts or platform APIs you do not h
     accessNote:
       'This module reads public web and search results only. Private accounts, logged-in feeds and platform APIs that require credentials are not accessed.'
   });
+}));
+
+/* --------------------------------- voice -------------------------------- */
+
+router.get('/voice/status', wrap(async (req, res) => {
+  res.json({
+    providers: ttsProviders().map(({ id, label, env, ready, model }) => ({ id, label, env, ready, model })),
+    voices: VOICE_OPTIONS,
+    browserFallback: true
+  });
+}));
+
+// Spoken half of the live voice loop. The client posts the assistant reply and
+// gets playable audio back, so the conversation is genuinely two-way.
+router.post('/voice/tts', wrap(async (req, res) => {
+  rateLimit({ key: `tts:${req.user.id}`, limit: 40, windowMs: 60000 });
+  const text = str(req.body?.text, { field: 'Text', required: true, max: 4000 });
+  const voice = str(req.body?.voice, { field: 'Voice', max: 40 }) || undefined;
+  const out = await synthesizeSpeech({ text, voice });
+  res.json(out);
 }));
 
 /* -------------------------------- images -------------------------------- */
