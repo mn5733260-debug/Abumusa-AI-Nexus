@@ -278,7 +278,14 @@ async function callOpenAiCompatible(provider, { system, messages, temperature, m
     }
     return { text: typeof text === 'string' ? text : JSON.stringify(text), model };
   }
-  throw lastError || new HttpError(502, `${provider.label} request failed.`);
+  throw (
+    lastError ||
+    new HttpError(
+      502,
+      `${provider.label} request failed.${attempts.length ? ` Tried ${attempts.join(' | ')}` : ''}`
+    )
+  );
+}
 
 async function callGemini(provider, { system, messages, temperature, maxTokens }) {
   const contents = messages.map((m) => ({
